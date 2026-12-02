@@ -7,18 +7,58 @@ import PDFKit
 struct ContentView: View {
     @Environment(AppModel.self) private var m
     @State private var dropping = false
+    @State private var size = CGSize.zero
+    @State private var reveal = false
+
+    private var barThickness: CGFloat { m.navPos.isVertical ? 60 : 40 }
+    private var barAlignment: Alignment {
+        switch m.navPos { case .top: .top; case .left: .leading; case .right: .trailing; default: .bottom }
+    }
+
+    /// The document itself, plus the floating "back" pill.
+    private var reading: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                if m.mode == .page { PDFContainer(model: m) } else { ReaderContainer(model: m) }
+            }
+            .id(m.mode)
+            .transaction { $0.animation = nil }
+
+            BackPill().padding(.bottom, 16)
+        }
+    }
+
+    @ViewBuilder private var document: some View {
+        if m.fullScreen || m.navPos == .hidden {
+            // Immersive: nothing reserved. The page bar slides in only when the pointer goes to its edge.
+            reading.overlay(alignment: barAlignment) {
+                if m.navPos != .hidden {
+                    NavBar(vertical: m.navPos.isVertical)
+                        .frame(width: m.navPos.isVertical ? barThickness : nil, height: m.navPos.isVertical ? nil : barThickness)
+                        .opacity(reveal || !m.fullScreen ? 1 : 0)
+                        .allowsHitTesting(reveal || !m.fullScreen)
+                        .animation(.easeOut(duration: 0.18), value: reveal)
+                }
+            }
+        } else {
+            HStack(spacing: 0) {
+                if m.navPos == .left { NavBar(vertical: true).frame(width: barThickness) }
+                VStack(spacing: 0) {
+                    if m.navPos == .top { NavBar(vertical: false).frame(height: barThickness) }
+                    reading
+                    if m.navPos == .bottom { NavBar(vertical: false).frame(height: barThickness) }
+                }
+                if m.navPos == .right { NavBar(vertical: true).frame(width: barThickness) }
+            }
+        }
+    }
 
     var body: some View {
         ZStack {
             m.look.backdrop.ignoresSafeArea()
             if m.doc != nil {
                 ZStack(alignment: .trailing) {
-                    Group {
-                        if m.mode == .page { PDFContainer(model: m) } else { ReaderContainer(model: m) }
-                    }
-                    .id(m.mode)
-                    .padding(.trailing, m.panelOpen ? 328 : 0)
-                    .transaction { $0.animation = nil }
+                    document.padding(.trailing, m.panelOpen ? 328 : 0)
 
                     if m.panelOpen {
                         ControlPanel()
@@ -27,15 +67,15 @@ struct ContentView: View {
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                .overlay(alignment: .bottom) {
-                    PageBar().padding(.bottom, 16).padding(.trailing, m.panelOpen ? 328 : 0)
-                }
             } else {
                 WelcomeView()
             }
         }
+        .ignoresSafeArea(.container, edges: m.fullScreen ? .all : [])
         .animation(.smooth(duration: 0.25), value: m.panelOpen)
+        .animation(.smooth(duration: 0.22), value: m.back.isEmpty)
         .navigationTitle(m.title.isEmpty ? "Finally a good PDF reader" : m.title)
+        .toolbar(m.fullScreen ? .hidden : .automatic, for: .windowToolbar)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if m.doc != nil {
@@ -43,6 +83,8 @@ struct ContentView: View {
                         .help("Bookmark this page (⌘D)")
                     Button { m.panelOpen.toggle() } label: { Label("Controls", systemImage: "sidebar.trailing") }
                         .help("Show or hide controls (⌥⌘S)")
+                    Button { m.toggleFullScreen() } label: { Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") }
+                        .help("Immersive full screen (⇧⌘F)")
                 }
                 Button { m.openPanel() } label: { Label("Open", systemImage: "folder") }
                     .help("Open a PDF (⌘O)")
@@ -50,6 +92,22 @@ struct ContentView: View {
         }
         .preferredColorScheme(m.look.isDark ? .dark : .light)
         .tint(Color(red: 0.10, green: 0.58, blue: 0.60))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
+        .onContinuousHover { phase in
+            guard m.fullScreen, case .active(let p) = phase else { if case .ended = phase { reveal = false }; return }
+            let edge: CGFloat = 70
+            let near: Bool
+            switch m.navPos {
+            case .bottom: near = p.y > size.height - edge
+            case .top: near = p.y < edge
+            case .left: near = p.x < edge
+            case .right: near = p.x > size.width - edge - (m.panelOpen ? 328 : 0) && p.x < size.width - (m.panelOpen ? 328 : 0)
+            case .hidden: near = false
+            }
+            if near != reveal { reveal = near }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in m.fullScreenChanged(true) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in m.fullScreenChanged(false); reveal = false }
         .overlay { if dropping { RoundedRectangle(cornerRadius: 24).strokeBorder(.tint, lineWidth: 3).padding(8).allowsHitTesting(false) } }
         .dropDestination(for: URL.self, action: { urls, _ in
             guard let u = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) else { return false }
@@ -58,34 +116,104 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Page bar (floating glass, bottom)
+// MARK: - Go back (undo for "I scrolled too far")
 
-struct PageBar: View {
+struct BackPill: View {
     @Environment(AppModel.self) private var m
+
+    var body: some View {
+        if let b = m.back.last {
+            HStack(spacing: 10) {
+                Button { m.goBack() } label: {
+                    Label("Back to page \(b.page + 1)", systemImage: "arrow.uturn.backward").font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(.plain).help("Return to where you were (⌘[)")
+                if m.forward.last != nil {
+                    Button { m.goForward() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .buttonStyle(.plain).help("Go forward again (⌘])")
+                }
+                Button { m.back.removeAll(); m.forward.removeAll() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if m.forward.last != nil {
+            Button { m.goForward() } label: { Label("Forward", systemImage: "arrow.uturn.forward").font(.system(size: 13, weight: .semibold)) }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+// MARK: - Page bar (a normal docked bar; put it where you like)
+
+struct NavBar: View {
+    @Environment(AppModel.self) private var m
+    let vertical: Bool
     @State private var typed = ""
     @FocusState private var editing: Bool
 
+    private var pageBinding: Binding<Double> {
+        Binding(get: { Double(m.pageIndex) }, set: { m.goTo(Int($0.rounded()), record: false) })
+    }
+    private var range: ClosedRange<Double> { 0...Double(max(1, m.pageCount - 1)) }
+    private var percent: Int { m.pageCount > 1 ? Int((Double(m.pageIndex) / Double(m.pageCount - 1) * 100).rounded()) : 0 }
+
+    private var field: some View {
+        TextField("", text: $typed)
+            .textFieldStyle(.plain).multilineTextAlignment(vertical ? .center : .trailing)
+            .frame(width: vertical ? 40 : 40).monospacedDigit().focused($editing)
+            .font(.system(size: 13, weight: .semibold))
+            .onSubmit { if let n = Int(typed) { m.goTo(n - 1) }; typed = "\(m.pageIndex + 1)"; editing = false }
+    }
+
+    private func step(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
-            Button { m.prev() } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.plain).frame(width: 28, height: 28).contentShape(Rectangle())
-            Slider(value: Binding(get: { Double(m.pageIndex) }, set: { m.goTo(Int($0.rounded())) }),
-                   in: 0...Double(max(1, m.pageCount - 1)))
-                .frame(width: 190)
-                .controlSize(.small)
-            HStack(spacing: 3) {
-                TextField("", text: $typed)
-                    .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                    .frame(width: 38).monospacedDigit().focused($editing)
-                    .onSubmit { if let n = Int(typed) { m.goTo(n - 1) }; typed = "\(m.pageIndex + 1)"; editing = false }
-                Text("/ \(m.pageCount)").foregroundStyle(.secondary).monospacedDigit()
+        @Bindable var m = m
+        Group {
+            if vertical {
+                VStack(spacing: 8) {
+                    step("chevron.up") { m.prev() }
+                    field
+                    Text("of \(m.pageCount)").font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
+                    GeometryReader { g in
+                        Slider(value: pageBinding, in: range, onEditingChanged: { if $0 { m.recordJump() } })
+                            .controlSize(.small)
+                            .frame(width: max(40, g.size.height))
+                            .rotationEffect(.degrees(90))
+                            .frame(width: g.size.width, height: g.size.height)
+                    }
+                    Text("\(percent)%").font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
+                    step("chevron.down") { m.next() }
+                }
+                .padding(.vertical, 8)
+            } else {
+                HStack(spacing: 10) {
+                    step("chevron.left") { m.prev() }
+                    HStack(spacing: 4) { field; Text("of \(m.pageCount)").foregroundStyle(.secondary).monospacedDigit().font(.system(size: 13)) }
+                    Slider(value: pageBinding, in: range, onEditingChanged: { if $0 { m.recordJump() } }).controlSize(.small)
+                    Text("\(percent)%").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().frame(width: 38, alignment: .trailing)
+                    step("chevron.right") { m.next() }
+                }
+                .padding(.horizontal, 14)
             }
-            .font(.system(size: 13, weight: .medium))
-            Button { m.next() } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.plain).frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .glassEffect(.regular, in: Capsule())
+        .background(.bar)
+        .overlay(alignment: m.navPos == .bottom ? .top : m.navPos == .top ? .bottom : m.navPos == .left ? .trailing : .leading) {
+            Rectangle().fill(.separator).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+        }
+        .contextMenu {
+            Picker("Page bar position", selection: $m.navPos) {
+                ForEach(NavPos.allCases) { p in Label(p.title, systemImage: p.icon).tag(p) }
+            }
+        }
         .onAppear { typed = "\(m.pageIndex + 1)" }
         .onChange(of: m.pageIndex) { if !editing { typed = "\(m.pageIndex + 1)" } }
     }
@@ -219,6 +347,16 @@ struct LookTab: View {
                     Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
                     Slider(value: $look.contrast, in: 0.7...1.4)
                     Image(systemName: "circle.lefthalf.filled.inverse").foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionLabel(text: "Page bar")
+                HStack(spacing: 6) {
+                    ForEach(NavPos.allCases) { p in
+                        Chip(selected: m.navPos == p) { m.navPos = p } label: { Image(systemName: p.icon).font(.system(size: 13)) }
+                            .help(p.title)
+                    }
                 }
             }
 

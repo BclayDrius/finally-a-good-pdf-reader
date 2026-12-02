@@ -107,7 +107,7 @@ struct PDFContainer: NSViewRepresentable {
 
         func scheduleSave() {
             saveWork?.cancel()
-            let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.model.captureLocation() } }
+            let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.model.captureLocation(); self?.model.noteSettled() } }
             saveWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: w)
         }

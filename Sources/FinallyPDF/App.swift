@@ -46,8 +46,17 @@ struct Menus: Commands {
             Button("Show or Hide Controls") { model.panelOpen.toggle() }.keyboardShortcut("s", modifiers: [.command, .option])
             Divider()
             Button("Bookmark This Page") { model.toggleMark() }.keyboardShortcut("d")
-            Button("Next Bookmark") { model.nextMark(1) }.keyboardShortcut("]")
-            Button("Previous Bookmark") { model.nextMark(-1) }.keyboardShortcut("[")
+            Button("Next Bookmark") { model.nextMark(1) }.keyboardShortcut("]", modifiers: [.command, .option])
+            Button("Previous Bookmark") { model.nextMark(-1) }.keyboardShortcut("[", modifiers: [.command, .option])
+            Divider()
+            Button("Back to Where I Was") { model.goBack() }.keyboardShortcut("[").disabled(model.back.isEmpty)
+            Button("Forward") { model.goForward() }.keyboardShortcut("]").disabled(model.forward.isEmpty)
+            Divider()
+            Button("Immersive Full Screen") { model.toggleFullScreen() }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Exit Full Screen") { model.toggleFullScreen() }.keyboardShortcut(.escape, modifiers: []).disabled(!model.fullScreen)
+            Menu("Page Bar") {
+                ForEach(NavPos.allCases) { p in Button(p.title) { model.navPos = p } }
+            }
             Divider()
             Button("Find…") { model.focusSearch() }.keyboardShortcut("f")
             Button("Next Match") { model.stepHit(1) }.keyboardShortcut("g")

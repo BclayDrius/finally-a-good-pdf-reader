@@ -17,6 +17,27 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var title: String { switch self { case .look: "Look"; case .text: "Text"; case .find: "Find"; case .marks: "Marks" } }
 }
 
+/// A place in the document you can come back to.
+struct Position: Equatable {
+    var page: Int
+    var x: Double? = nil
+    var y: Double? = nil
+    var frac = 0.0
+}
+
+enum NavPos: String, CaseIterable, Identifiable {
+    case bottom, top, left, right, hidden
+    var id: String { rawValue }
+    var isVertical: Bool { self == .left || self == .right }
+    var title: String { switch self { case .bottom: "Bottom"; case .top: "Top"; case .left: "Left"; case .right: "Right"; case .hidden: "Hidden" } }
+    var icon: String {
+        switch self {
+        case .bottom: "rectangle.bottomthird.inset.filled"; case .top: "rectangle.topthird.inset.filled"
+        case .left: "rectangle.leftthird.inset.filled"; case .right: "rectangle.rightthird.inset.filled"; case .hidden: "eye.slash"
+        }
+    }
+}
+
 struct Restore {
     var page: Int
     var x: Double?
@@ -60,6 +81,12 @@ final class AppModel {
     var tab: PanelTab = .look
     var layout: PageLayout { didSet { UserDefaults.standard.set(layout.rawValue, forKey: "layout") } }
     var focusFind = 0
+    var navPos: NavPos { didSet { UserDefaults.standard.set(navPos.rawValue, forKey: "navPos") } }
+    var fullScreen = false
+    var back: [Position] = []
+    var forward: [Position] = []
+    @ObservationIgnored var settled: Position?
+    @ObservationIgnored private var panelBeforeFS = true
 
     // live views (set by the representables)
     @ObservationIgnored weak var pdfView: PDFView?
@@ -73,6 +100,7 @@ final class AppModel {
         let d = UserDefaults.standard
         panelOpen = d.object(forKey: "panelOpen") as? Bool ?? true
         layout = PageLayout(rawValue: d.string(forKey: "layout") ?? "") ?? .scroll
+        navPos = NavPos(rawValue: d.string(forKey: "navPos") ?? "") ?? .bottom
         // Resume the last document, at the last position.
         if let path = d.string(forKey: "lastPath"), let e = library.entry(path), let u = library.url(for: e) { open(u, silently: true) }
     }
@@ -112,6 +140,7 @@ final class AppModel {
         library.set(e)
 
         password = pw
+        back = []; forward = []; settled = nil
         readerStore = nil
         search = SearchState()
         doc = d; docToken = UUID(); self.url = url
@@ -179,15 +208,77 @@ final class AppModel {
     }
     func toggleMode() { setMode(mode == .page ? .reader : .page) }
 
-    func goTo(_ p: Int) {
+    func goTo(_ p: Int, record: Bool = true) {
         guard let d = doc else { return }
         let p = min(max(0, p), d.pageCount - 1)
+        if record && p != pageIndex { recordJump() }
         if mode == .page { if let pg = d.page(at: p) { pdfView?.go(to: pg) } }
         else { readerHost?.scroll(toPage: p, frac: 0) }
         pageIndex = p
     }
-    func next() { goTo(pageIndex + (mode == .page && layout == .twoUp ? 2 : 1)) }
-    func prev() { goTo(pageIndex - (mode == .page && layout == .twoUp ? 2 : 1)) }
+    func next() { goTo(pageIndex + (mode == .page && layout == .twoUp ? 2 : 1), record: false) }
+    func prev() { goTo(pageIndex - (mode == .page && layout == .twoUp ? 2 : 1), record: false) }
+
+    // MARK: Back / forward (undo for "I scrolled too far")
+
+    /// Where the reader is right now (exact, not just the page).
+    func here() -> Position? {
+        guard doc != nil else { return nil }
+        if mode == .page, let v = pdfView, let dest = v.currentDestination, let pg = dest.page, let d = doc {
+            return Position(page: d.index(for: pg), x: dest.point.x, y: dest.point.y)
+        }
+        if mode == .reader, let h = readerHost { let (pg, f) = h.currentPosition(); return Position(page: pg, frac: f) }
+        return Position(page: pageIndex)
+    }
+
+    /// Call BEFORE a programmatic jump: remembers where you were.
+    func recordJump() {
+        guard let p = here() else { return }
+        if back.last?.page != p.page { back.append(p); if back.count > 40 { back.removeFirst() } }
+        forward = []
+        settled = nil
+    }
+
+    /// Called ~0.7 s after scrolling stops. If you ended up 2+ pages from where you last rested, the old spot becomes a way back.
+    func noteSettled() {
+        guard pending == nil, let p = here() else { return }
+        if let s = settled, abs(p.page - s.page) >= 2 {
+            if back.last?.page != s.page { back.append(s); if back.count > 40 { back.removeFirst() } }
+            forward = []
+        }
+        settled = p
+    }
+
+    private func move(to t: Position) {
+        guard let d = doc else { return }
+        if mode == .page {
+            guard let pg = d.page(at: t.page) else { return }
+            if let x = t.x, let y = t.y { pdfView?.go(to: PDFDestination(page: pg, at: NSPoint(x: x, y: y))) } else { pdfView?.go(to: pg) }
+        } else { readerHost?.scroll(toPage: t.page, frac: t.frac) }
+        pageIndex = t.page
+    }
+
+    func goBack() {
+        guard let t = back.popLast() else { return }
+        if let cur = here() { forward.append(cur) }
+        move(to: t); settled = nil
+    }
+    func goForward() {
+        guard let t = forward.popLast() else { return }
+        if let cur = here() { back.append(cur) }
+        move(to: t); settled = nil
+    }
+
+    // MARK: Full screen
+
+    func toggleFullScreen() {
+        (NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.toggleFullScreen(nil)
+    }
+    func fullScreenChanged(_ on: Bool) {
+        guard on != fullScreen else { return }
+        fullScreen = on
+        if on { panelBeforeFS = panelOpen; panelOpen = false } else { panelOpen = panelBeforeFS }
+    }
 
     // MARK: Zoom / font size (one set of shortcuts, context-aware)
 
@@ -258,7 +349,7 @@ final class AppModel {
         if mode == .reader {
             let ranges = readerHost?.findAll(q) ?? []
             search.hits = ranges.map { (0, $0) }; search.index = 0; search.running = false; search.searched = true
-            if let r = ranges.first { readerHost?.reveal(r) }
+            if let r = ranges.first { recordJump(); readerHost?.reveal(r) }
             return
         }
         let pw = password
@@ -281,6 +372,7 @@ final class AppModel {
                 guard let self, token == self.searchToken else { return }
                 self.search.hits = hits.map { (page: $0.0, range: $0.1) }
                 self.search.index = 0; self.search.running = false; self.search.searched = true
+                if !hits.isEmpty { self.recordJump() }
                 self.showHit()
             }
         }

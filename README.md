@@ -14,6 +14,9 @@ Liquid Glass controls float at the side; everything else gets out of your way.
 | **Brightness / contrast** | Dim the page below the display's minimum, or push contrast. |
 | **Reader mode** | Reflows the PDF's text into a clean column. Pick the **font** (New York, SF, Georgia, Charter, Palatino, OpenDyslexic if installed…), **size**, **line spacing**, **column width**, left / justified. Touching any text control switches to Reader automatically. |
 | **Page mode** | The original pages: Scroll, Two pages, Single; zoom / fit width. |
+| **Immersive full screen** | `⇧⌘F`: edge to edge, no title bar, no border, no corners. Controls disappear; the page bar slides in when the pointer touches its edge. `Esc` exits. |
+| **Go back** | Scrolled too far, or jumped by mistake? A **Back to page N** pill appears (also `⌘[`); `⌘]` goes forward again. It remembers the exact spot, not just the page. |
+| **Page bar** | A plain docked bar (‹ page of N, slider, % ›). Put it **top, bottom, left, right** or hide it: Look tab, the Read menu, or right-click the bar. |
 | **Resume anywhere** | Closes and reopens on the exact page **and scroll position**, zoom, mode and theme. Per-document memory, moved files are found again. |
 | **Bookmarks** | `⌘D` on any page; list with page snippet in the **Marks** tab; `⌘]` / `⌘[` jump between them. |
 | **Find** | Searches the whole PDF on a background copy (never blocks), highlights every match. |
@@ -22,7 +25,7 @@ Liquid Glass controls float at the side; everything else gets out of your way.
 
 ### Shortcuts
 
-`⌘O` open · `⌘D` bookmark · `⌘F` find · `⌘G` / `⇧⌘G` next / previous match · `⌘R` Page ⇄ Reader · `⌥⌘S` hide / show controls ·
+`⌘O` open · `⇧⌘F` immersive full screen · `⌘[` / `⌘]` back / forward · `⌘D` bookmark · `⌥⌘[` / `⌥⌘]` previous / next bookmark · `⌘F` find · `⌘G` / `⇧⌘G` next / previous match · `⌘R` Page ⇄ Reader · `⌥⌘S` hide / show controls ·
 `⌘+` / `⌘−` zoom (Page) or font size (Reader) · `⌘0` fit width · `⌃⌘1…4` themes · `⇧⌘D` dark on / off.
 
 ## Why it is light
