@@ -33,9 +33,42 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(out.contains("around the\nedge"))
         XCTAssertTrue(out.contains("\nNext paragraph."))
     }
+    func testReflowKeepsHeadingsApartFromBody() {
+        let raw = "C H A P T E R 1\nLight and colour\nThe simplest change is the theme. A dark theme swaps bright paper for a soft charcoal\nand the black ink for off-white, which is much easier on the eyes in a dark room at night."
+        let out = Reflow.reflow(raw)
+        let lines = out.components(separatedBy: "\n")
+        XCTAssertEqual(lines.first, "C H A P T E R 1")
+        XCTAssertEqual(lines.dropFirst().first, "Light and colour")
+        XCTAssertTrue(lines.last?.hasPrefix("The simplest change") == true)
+    }
     func testEntryProgress() {
         var e = Entry(path: "/a.pdf", bookmark: nil, title: "A", pageCount: 101)
         e.page = 50
         near(e.progress, 0.5)
+    }
+}
+
+final class FormatTests: XCTestCase {
+    func testV2RoundTripKeepsPinsAndNamedMarks() throws {
+        var e = Entry(path: "/a/b.pdf", bookmark: nil, title: "B", pageCount: 10)
+        e.page = 4; e.pinned = true
+        e.marks = [Mark(page: 2, title: "Intro", note: "check", color: .orange), Mark(page: 2, title: "Second on same page")]
+        let data = try XCTUnwrap(LibraryFormat.encode([e]))
+        let back = LibraryFormat.decode(data)
+        XCTAssertEqual(back.count, 1)
+        XCTAssertTrue(back[0].pinned)
+        XCTAssertEqual(back[0].marks.count, 2)
+        XCTAssertEqual(back[0].marks[0].color, .orange)
+        XCTAssertEqual(back[0].marks[0].note, "check")
+    }
+    func testDecodesHandWrittenJSONFromAnotherPlatform() {
+        let json = """
+        {"version":2,"entries":[{"path":"C:\\\\Docs\\\\a.pdf","title":"A","pageCount":5,"page":3,"opened":"2026-12-02T01:50:00Z",
+         "pinned":true,"marks":[{"id":"11111111-1111-1111-1111-111111111111","page":1,"title":"T","note":"","color":"blue","date":"2026-12-02T01:50:00Z"}]}]}
+        """
+        let r = LibraryFormat.decode(Data(json.utf8))
+        XCTAssertEqual(r.count, 1)
+        XCTAssertEqual(r.first?.page, 3)
+        XCTAssertEqual(r.first?.marks.first?.color, .blue)
     }
 }

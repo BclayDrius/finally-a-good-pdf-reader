@@ -20,6 +20,8 @@ public enum Reflow {
                 out.removeLast()                                     // de-hyphenate a wrapped word
             } else if Double(line.count) < Double(maxLen) * 0.62, let l = line.last, ".!?:;\u{201D}\"".contains(l) {
                 out += "\n"                                          // short line ending a sentence = paragraph end
+            } else if Double(line.count) < Double(maxLen) * 0.5, let f = next.first, f.isUppercase || f.isNumber {
+                out += "\n"                                          // short line, no full stop, next starts a new sentence = heading
             } else {
                 out += " "
             }

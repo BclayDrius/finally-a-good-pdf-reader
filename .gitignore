@@ -1,6 +1,12 @@
-.build/
-build/
-.swiftpm/
-*.xcodeproj
-.omc/
 **/.omc/
+*.xcodeproj
+.DS_Store
+.build/
+.omc/
+.swiftpm/
+build/
+dist/
+node_modules/
+qa-samples/
+windows/dist/
+windows/renderer/vendor/

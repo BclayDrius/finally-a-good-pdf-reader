@@ -4,11 +4,16 @@ import PDFKit
 import UniformTypeIdentifiers
 
 enum ReadMode: String { case page, reader }
+enum LibraryTab: String, CaseIterable, Identifiable {
+    case recent, pinned, all
+    var id: String { rawValue }
+    var title: String { switch self { case .recent: "Recent"; case .pinned: "Pinned"; case .all: "All PDFs" } }
+}
 enum PageLayout: String, CaseIterable, Identifiable {
     case scroll, twoUp, single
     var id: String { rawValue }
     var title: String { switch self { case .scroll: "Scroll"; case .twoUp: "Two pages"; case .single: "Single" } }
-    var icon: String { switch self { case .scroll: "rectangle.portrait.arrowtriangle.2.down"; case .twoUp: "book"; case .single: "rectangle.portrait" } }
+    var icon: String { switch self { case .scroll: "rectangle.grid.1x2"; case .twoUp: "book"; case .single: "rectangle.portrait" } }
 }
 enum PanelTab: String, CaseIterable, Identifiable {
     case look, text, find, marks
@@ -75,10 +80,14 @@ final class AppModel {
     var fit = true
     var search = SearchState()
     var recentsVersion = 0
+    var showLibrary = false
+    var pinned = false
+    var libraryTab: LibraryTab { didSet { UserDefaults.standard.set(libraryTab.rawValue, forKey: "libraryTab") } }
+    @ObservationIgnored let index = PDFIndex()
 
     // chrome
     var panelOpen: Bool { didSet { UserDefaults.standard.set(panelOpen, forKey: "panelOpen") } }
-    var tab: PanelTab = .look
+    var tab: PanelTab { didSet { UserDefaults.standard.set(tab.rawValue, forKey: "tab") } }
     var layout: PageLayout { didSet { UserDefaults.standard.set(layout.rawValue, forKey: "layout") } }
     var focusFind = 0
     var navPos: NavPos { didSet { UserDefaults.standard.set(navPos.rawValue, forKey: "navPos") } }
@@ -101,6 +110,8 @@ final class AppModel {
         panelOpen = d.object(forKey: "panelOpen") as? Bool ?? true
         layout = PageLayout(rawValue: d.string(forKey: "layout") ?? "") ?? .scroll
         navPos = NavPos(rawValue: d.string(forKey: "navPos") ?? "") ?? .bottom
+        tab = PanelTab(rawValue: d.string(forKey: "tab") ?? "") ?? .look
+        libraryTab = LibraryTab(rawValue: d.string(forKey: "libraryTab") ?? "") ?? .recent
         // Resume the last document, at the last position.
         if let path = d.string(forKey: "lastPath"), let e = library.entry(path), let u = library.url(for: e) { open(u, silently: true) }
     }
@@ -115,9 +126,18 @@ final class AppModel {
         if p.runModal() == .OK, let u = p.url { open(u) }
     }
 
-    func open(_ url: URL, silently: Bool = false) {
+    /// Opens a PDF. The file is read OFF the main thread, so the window never freezes (e.g. behind macOS's one-time
+    /// "allow access to Documents" prompt, or on a slow network drive).
+    func open(_ url: URL, page: Int? = nil, silently: Bool = false) {
         let url = url.standardizedFileURL
-        guard let d = PDFDocument(url: url) else {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let d = PDFDocument(url: url)
+            await MainActor.run { self?.finishOpen(d, url: url, page: page, silently: silently) }
+        }
+    }
+
+    private func finishOpen(_ d: PDFDocument?, url: URL, page: Int?, silently: Bool) {
+        guard let d else {
             if !silently { alert("Couldn’t open this file", "It doesn’t look like a valid PDF.") }
             return
         }
@@ -137,6 +157,7 @@ final class AppModel {
         e.opened = Date()
         e.page = min(max(0, e.page), max(0, d.pageCount - 1))
         if UserDefaults.standard.bool(forKey: "forceReader") { e.reader = true }
+        if let page { e.page = min(max(0, page), max(0, d.pageCount - 1)); e.x = nil; e.y = nil; e.frac = 0 }
         library.set(e)
 
         password = pw
@@ -145,7 +166,7 @@ final class AppModel {
         search = SearchState()
         doc = d; docToken = UUID(); self.url = url
         title = e.title; pageCount = d.pageCount; pageIndex = e.page
-        marks = e.marks
+        marks = e.marks; pinned = e.pinned; showLibrary = false
         fit = e.fit; zoom = e.scale ?? 1
         pending = Restore(page: e.page, x: e.x, y: e.y, scale: e.scale, fit: e.fit, frac: e.frac)
         mode = e.reader ? .reader : .page
@@ -157,7 +178,7 @@ final class AppModel {
 
     func closeDocument() {
         captureLocation(); library.writeNow()
-        doc = nil; url = nil; pdfView = nil; readerHost = nil; readerStore = nil
+        doc = nil; url = nil; pdfView = nil; readerHost = nil; readerStore = nil; showLibrary = false; pinned = false
         UserDefaults.standard.removeObject(forKey: "lastPath")
         recentsVersion += 1
     }
@@ -292,26 +313,71 @@ final class AppModel {
         if mode == .page { pdfView?.autoScales = true; fit = true }
     }
 
-    // MARK: Bookmarks
+    // MARK: Bookmarks (several per document, even several per page; named, coloured, with notes)
 
     var isMarked: Bool { marks.contains { $0.page == pageIndex } }
 
+    private func snippet(_ page: Int) -> String {
+        var t = (doc?.page(at: page)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        t = t.replacingOccurrences(of: "\n", with: " ")
+        if t.count > 70 { t = String(t.prefix(70)) + "…" }
+        return t.isEmpty ? "Page \(page + 1)" : t
+    }
+
+    /// Quick toggle (toolbar star, ⌘D): add one if the page has none, otherwise clear the page's bookmarks.
     func toggleMark() {
-        guard let d = doc else { return }
-        if let i = marks.firstIndex(where: { $0.page == pageIndex }) { marks.remove(at: i) }
-        else {
-            var t = (d.page(at: pageIndex)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            t = t.replacingOccurrences(of: "\n", with: " ")
-            if t.count > 70 { t = String(t.prefix(70)) + "…" }
-            marks.append(Mark(page: pageIndex, title: t))
-            marks.sort { $0.page < $1.page }
-        }
+        guard doc != nil else { return }
+        if isMarked { marks.removeAll { $0.page == pageIndex } } else { marks.append(Mark(page: pageIndex, title: snippet(pageIndex))) }
+        marks.sort { $0.page < $1.page }
         captureLocation()
+    }
+
+    /// Always adds another bookmark here (so one page can hold several, each with its own name).
+    @discardableResult func addMark() -> UUID? {
+        guard doc != nil else { return nil }
+        let mk = Mark(page: pageIndex, title: snippet(pageIndex))
+        marks.append(mk); marks.sort { $0.page < $1.page }
+        captureLocation()
+        return mk.id
+    }
+    func updateMark(_ id: UUID, _ change: (inout Mark) -> Void) {
+        guard let i = marks.firstIndex(where: { $0.id == id }) else { return }
+        change(&marks[i]); captureLocation()
     }
     func removeMark(_ m: Mark) { marks.removeAll { $0.id == m.id }; captureLocation() }
     func nextMark(_ dir: Int) {
         let target = dir > 0 ? marks.first { $0.page > pageIndex } : marks.last { $0.page < pageIndex }
         if let t = target { goTo(t.page) }
+    }
+
+    // MARK: Library (pinned files, all PDFs)
+
+    func openLibrary() { captureLocation(); library.writeNow(); showLibrary = true }
+    func closeLibrary() {
+        guard doc != nil else { return }
+        if let e = library.entry(url?.path ?? "") { pending = Restore(page: e.page, x: e.x, y: e.y, scale: e.scale, fit: e.fit, frac: e.frac) }
+        showLibrary = false
+    }
+    func toggleLibrary() { if showLibrary && doc != nil { closeLibrary() } else { openLibrary() } }
+
+    func togglePin() {
+        guard let path = url?.path, var e = library.entry(path) else { return }
+        e.pinned.toggle(); pinned = e.pinned; library.set(e); recentsVersion += 1
+    }
+    func setPinned(_ path: String, _ on: Bool) {
+        if var e = library.entry(path) { e.pinned = on; library.set(e); if path == url?.path { pinned = on } }
+        recentsVersion += 1
+    }
+    /// Pin a file found by the system-wide search (creates its library entry if it is new).
+    func pinFound(_ f: FoundPDF) {
+        if library.entry(f.path) == nil {
+            let u = URL(fileURLWithPath: f.path)
+            let pages = PDFDocument(url: u)?.pageCount ?? 0
+            var e = Entry(path: f.path, bookmark: try? u.bookmarkData(), title: u.deletingPathExtension().lastPathComponent, pageCount: pages)
+            e.opened = .distantPast
+            library.set(e)
+        }
+        setPinned(f.path, true)
     }
 
     // MARK: Reader text
@@ -407,5 +473,6 @@ final class AppModel {
 
     func focusSearch() { panelOpen = true; tab = .find; focusFind += 1 }
 
-    var recents: [Entry] { _ = recentsVersion; return library.recent(12) }
+    var recents: [Entry] { _ = recentsVersion; return library.recent(24) }
+    var pinnedEntries: [Entry] { _ = recentsVersion; return library.pinned }
 }

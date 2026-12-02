@@ -17,17 +17,19 @@ final class Library {
     private static var file: URL { dir.appendingPathComponent("library.json") }
 
     init() {
-        if let data = try? Data(contentsOf: Self.file),
-           let list = try? JSONDecoder().decode([Entry].self, from: data) {
-            entries = Dictionary(uniqueKeysWithValues: list.map { ($0.path, $0) })
+        if let data = try? Data(contentsOf: Self.file) {
+            entries = Dictionary(LibraryFormat.decode(data).map { (Self.key($0.path), $0) }, uniquingKeysWith: { a, b in a.opened >= b.opened ? a : b })
         }
     }
 
-    func entry(_ path: String) -> Entry? { entries[path] }
+    /// One key per real file: /tmp and /private/tmp, or any symlinked path, must be the same document.
+    nonisolated static func key(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
 
-    func set(_ e: Entry) { entries[e.path] = e; scheduleSave() }
+    func entry(_ path: String) -> Entry? { entries[Self.key(path)] }
 
-    func remove(_ path: String) { entries[path] = nil; scheduleSave() }
+    func set(_ e: Entry) { entries[Self.key(e.path)] = e; scheduleSave() }
+
+    func remove(_ path: String) { entries[Self.key(path)] = nil; scheduleSave() }
 
     /// URL for an entry, following the file if it was moved (bookmark data).
     func url(for e: Entry) -> URL? {
@@ -38,14 +40,17 @@ final class Library {
               FileManager.default.fileExists(atPath: u.path) else { return nil }
         var moved = e
         moved.path = u.path
-        entries[e.path] = nil
-        entries[moved.path] = moved
+        entries[Self.key(e.path)] = nil
+        entries[Self.key(moved.path)] = moved
         scheduleSave()
         return u
     }
 
     func recent(_ n: Int) -> [Entry] {
         entries.values.filter { url(for: $0) != nil }.sorted { $0.opened > $1.opened }.prefix(n).map { $0 }
+    }
+    var pinned: [Entry] {
+        entries.values.filter { $0.pinned && url(for: $0) != nil }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     func scheduleSave() {
@@ -58,8 +63,7 @@ final class Library {
 
     func writeNow() {
         saveTask?.cancel()
-        let list = Array(entries.values)
-        guard let data = try? JSONEncoder().encode(list) else { return }
+        guard let data = LibraryFormat.encode(Array(entries.values)) else { return }
         try? data.write(to: Self.file, options: .atomic)
     }
 }

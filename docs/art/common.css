@@ -1,0 +1,6 @@
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:-apple-system,"SF Pro Display","Helvetica Neue",sans-serif;color:#10262d;-webkit-font-smoothing:antialiased}
+.bg{background:radial-gradient(900px 600px at 8% -10%,rgba(26,148,153,.28),transparent 65%),radial-gradient(800px 600px at 100% 110%,rgba(198,239,98,.42),transparent 65%),linear-gradient(180deg,#f3f6f7,#e6edef)}
+.glass{background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);box-shadow:0 18px 50px -18px rgba(8,39,48,.35),inset 0 1px 0 rgba(255,255,255,.9);backdrop-filter:blur(22px) saturate(1.6);border-radius:28px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:999px;background:rgba(26,148,153,.14);color:#0e6f74;font-weight:600;font-size:22px}

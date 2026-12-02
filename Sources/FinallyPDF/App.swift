@@ -33,6 +33,8 @@ struct Menus: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open…") { model.openPanel() }.keyboardShortcut("o")
+            Button("Library") { model.toggleLibrary() }.keyboardShortcut("l")
+            Button("Pin to Library") { model.togglePin() }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(model.doc == nil)
             Menu("Open Recent") {
                 let r = model.recents
                 ForEach(r) { e in Button(e.title) { if let u = model.library.url(for: e) { model.open(u) } } }
@@ -46,6 +48,7 @@ struct Menus: Commands {
             Button("Show or Hide Controls") { model.panelOpen.toggle() }.keyboardShortcut("s", modifiers: [.command, .option])
             Divider()
             Button("Bookmark This Page") { model.toggleMark() }.keyboardShortcut("d")
+            Button("New Named Bookmark") { model.tab = .marks; model.panelOpen = true; _ = model.addMark() }.keyboardShortcut("d", modifiers: [.command, .option])
             Button("Next Bookmark") { model.nextMark(1) }.keyboardShortcut("]", modifiers: [.command, .option])
             Button("Previous Bookmark") { model.nextMark(-1) }.keyboardShortcut("[", modifiers: [.command, .option])
             Divider()
