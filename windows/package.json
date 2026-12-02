@@ -1,0 +1,89 @@
+{
+  "name": "finally-a-good-pdf-reader",
+  "productName": "Finally a good PDF reader",
+  "version": "1.0.0",
+  "description": "A calm, fast PDF reader with a Reader mode, themes, bookmarks and exact resume. Windows edition.",
+  "main": "main.js",
+  "author": "Barclay Leach <https://barclayleach.com>",
+  "homepage": "https://github.com/BclayDrius/finally-a-good-pdf-reader",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "postinstall": "node scripts/vendor.mjs",
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "node scripts/vendor.mjs && electron-builder --win nsis portable --x64 --publish never",
+    "fixtures": "node scripts/make-fixtures.mjs && node scripts/make-encrypted.mjs",
+    "pack": "node scripts/vendor.mjs && electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "pdfjs-dist": "^6.5.438",
+    "playwright-core": "^1.50.0"
+  },
+  "build": {
+    "appId": "com.barclay.finally-a-good-pdf-reader",
+    "productName": "Finally a good PDF reader",
+    "copyright": "Copyright (c) 2026 Barclay Leach",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "build/icon.png",
+      "renderer/**/*",
+      "!renderer/vendor/**/*.map",
+      "!renderer/vendor/pdfjs/wasm/*.js"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF document",
+        "description": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Finally-a-good-PDF-reader-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Finally-a-good-PDF-reader-${version}-win-${arch}.${ext}",
+      "shortcutName": "Finally a good PDF reader"
+    },
+    "portable": {
+      "artifactName": "Finally-a-good-PDF-reader-${version}-win-${arch}-portable.${ext}"
+    }
+  }
+}

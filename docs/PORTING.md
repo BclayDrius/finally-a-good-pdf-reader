@@ -1,33 +1,49 @@
-# Porting to Windows
+# One app, two platforms
 
-What is reusable as is, and what has to be replaced.
+The Windows app lives in [`windows/`](../windows) (Electron + pdf.js). It is a port of the macOS app, not a rewrite: the parts that define how the reader *behaves* are shared, the parts that touch the operating system are not.
 
-## Reusable (no changes)
-
-`Sources/ReaderCore` is Foundation-only Swift (also builds with Swift on Windows):
-
-- **Colour engine** – `ColorMat`, `Theme`, `lookMatrix(...)`. Every theme, night shift, brightness and contrast collapse into one
-  3×3 matrix + bias. Feed it to:
-  - Direct2D: `CLSID_D2D1ColorMatrix` (the 5×4 matrix: put the 3×3 in, alpha row `0 0 0 1`, bias in the 5th row),
-  - Web / WebView2: SVG `<feColorMatrix type="matrix">` referenced by `filter: url(#look)`,
-  - Skia / Flutter: `ColorFilter.matrix`.
-  Remember the matrix is defined in **sRGB (gamma) space** – wrap it in linear→sRGB / sRGB→linear curves if the engine works in linear light (macOS does; see `FilterHost.setLook`).
-- **Reflow** – `Reflow.reflow(_:)` turns hard-wrapped extracted text into paragraphs.
-- **Data model** – `Entry` / `Mark` JSON (`library.json`): position, zoom, bookmarks, per document. Same file format on every platform.
-
-## To replace
+## Shared (written once, ported 1:1, tested on both sides)
 
 | Piece | macOS | Windows |
 |---|---|---|
-| PDF engine | PDFKit | PDFium (`pdfium-render`, or `PdfiumViewer`) or `Windows.Data.Pdf` |
-| UI | SwiftUI | WinUI 3, or a WebView2 shell (Tauri) reusing the CSS recipe in `docs/GLASS.md` |
-| Reader text view | TextKit 2 | RichTextBlock / a virtualised list of pages (one item per PDF page) |
-| Glass | `glassEffect` | see `docs/GLASS.md` |
-| File type / "Open with" | `CFBundleDocumentTypes` | file association in the installer |
+| **Colour engine**: `ColorMat`, `Theme`, `lookMatrix(...)`. Every theme, night shift, brightness and contrast collapse into one 3×3 matrix + bias. | `Sources/ReaderCore/Color.swift` → `CIColorMatrix` (wrapped in sRGB curves, because Core Image works in linear light) | `windows/renderer/core/color.js` → one SVG `<feColorMatrix color-interpolation-filters="sRGB">` |
+| **Reflow**: hard-wrapped extracted text → paragraphs (de-hyphenation, headings kept apart) | `Sources/ReaderCore/Reflow.swift` | `windows/renderer/core/reflow.js` |
+| **Library format**: positions, bookmarks, pins, per document | `Sources/ReaderCore/Models.swift` | `windows/renderer/core/library.js` |
+| **History** (back / forward) | `AppModel.swift` | `windows/renderer/core/history.js` |
 
-## Suggested path
+The tests are the contract. `Tests/ReaderCoreTests/CoreTests.swift` and `windows/test/*.test.js` assert the same numbers: if you change a matrix or a rule on one side, the other side's tests tell you.
 
-1. Tauri + PDFium (pdf.js is the pragmatic fallback) + the CSS glass from `docs/GLASS.md`.
-2. Re-implement `ReaderCore` in TypeScript/Rust from the 40 lines of matrix math (tests in `Tests/ReaderCoreTests` document the expected values),
-   or compile the Swift package for Windows and call it.
-3. Keep `library.json` compatible so a synced folder keeps your place across Mac and PC.
+### `library.json` (v2)
+
+Both apps read and write the same file, so a synced folder keeps your place across a Mac and a PC.
+
+```json
+{
+  "version": 2,
+  "entries": [{
+    "path": "/Users/me/Documents/book.pdf",
+    "title": "book", "pageCount": 320,
+    "page": 41, "x": 0, "y": 612.5, "scale": 1.42, "fit": true, "frac": 0.0,
+    "reader": false, "pinned": true, "opened": "2026-12-02T01:50:00Z",
+    "marks": [{ "id": "…uuid…", "page": 12, "title": "Chapter 2", "note": "re-read", "color": "orange", "date": "2026-12-02T01:50:00Z" }]
+  }]
+}
+```
+
+`page` is 0-based. `x`/`y` are PDF-space points of the top-left of the visible area. `color` is one of `red, orange, yellow, green, blue, purple`. Readers are tolerant: missing fields get defaults.
+
+## Platform specific
+
+| Piece | macOS | Windows |
+|---|---|---|
+| PDF engine | PDFKit | pdf.js (bundled, no CDN) |
+| UI | SwiftUI, system Liquid Glass | HTML/CSS, `backdrop-filter` glass recipe ([GLASS.md](GLASS.md)), Mica on Windows 11 |
+| Reader text view | TextKit 2 (lazy layout) | virtualised per-page blocks |
+| "All PDFs" search | Spotlight (`NSMetadataQuery`) | opt-in folder walk of Documents, Downloads, Desktop and folders you choose |
+| Packaging | universal `.app` in a DMG (`./build.sh dmg`) | NSIS installer + portable `.exe` (GitHub Actions) |
+
+## Adding a third platform
+
+1. Port `ReaderCore` (about 40 lines of matrix math, the reflow rules, the JSON shape). The tests in both existing suites are the spec.
+2. Pick a PDF engine and a UI; apply the colour matrix as a single filter on the page layer.
+3. Keep the file format. That is what makes the reader feel like one app.

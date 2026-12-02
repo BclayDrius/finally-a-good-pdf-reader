@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Finally a good PDF reader</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- The ONE colour matrix every theme, night shift, brightness and contrast collapse into (see core/color.js). -->
+  <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <filter id="look" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix id="lookMatrix" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
+    </filter>
+  </svg>
+
+  <div id="app">
+    <header id="titlebar"></header>
+    <main id="main">
+      <div id="welcome"></div>
+      <div id="stage">
+        <div id="viewport"></div>
+        <nav id="navbar" aria-label="Page bar"></nav>
+        <div id="backpill"></div>
+      </div>
+      <aside id="panel" class="glass" aria-label="Controls"></aside>
+    </main>
+    <div id="toasts" aria-live="polite"></div>
+    <div id="overlay"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
